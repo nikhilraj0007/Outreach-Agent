@@ -1,0 +1,146 @@
+name: Outreach Agent - Scheduled Jobs
+
+on:
+  schedule:
+    # HN Who's Hiring — Monthly 1st at 02:00 UTC
+    - cron: '0 2 1 * *'
+    # EDGAR Form D — Daily at 05:00 UTC
+    - cron: '0 5 * * *'
+    # Reddit Posts — Every hour at :00
+    - cron: '0 * * * *'
+    # Reddit Watchlist — Every hour at :30
+    - cron: '30 * * * *'
+    # Enrichment — Every 15 min
+    - cron: '*/15 * * * *'
+    # Email Campaign — Every 15 min (during US business hours, 13-22 UTC)
+    - cron: '*/15 13-22 * * 1-5'
+    # Reply Processor — Every 5 min
+    - cron: '*/5 * * * *'
+    # LinkedIn Queue — Daily at 17:00 UTC (22:30 IST)
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Job to run'
+        required: true
+        type: choice
+        options:
+          - ingest_hn
+          - ingest_edgar
+          - ingest_reddit_posts
+          - monitor_reddit_users
+          - enrich_leads
+          - send_emails
+          - process_replies
+          - generate_linkedin_queue
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+  SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+  RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+  RESEND_FROM_NAME: ${{ secrets.RESEND_FROM_NAME }}
+  GMAIL_OAUTH_CLIENT_ID: ${{ secrets.GMAIL_OAUTH_CLIENT_ID }}
+  GMAIL_OAUTH_CLIENT_SECRET: ${{ secrets.GMAIL_OAUTH_CLIENT_SECRET }}
+  GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+  GMAIL_USER_EMAIL: ${{ secrets.GMAIL_USER_EMAIL }}
+  REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+  REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+  GOOGLE_CSE_API_KEY: ${{ secrets.GOOGLE_CSE_API_KEY }}
+  GOOGLE_CSE_ENGINE_ID: ${{ secrets.GOOGLE_CSE_ENGINE_ID }}
+  CALCOM_BOOKING_URL: ${{ secrets.CALCOM_BOOKING_URL }}
+  EMAIL_SENDING_ENABLED: ${{ secrets.EMAIL_SENDING_ENABLED }}
+  LOOM_DEMO_URL: ${{ secrets.LOOM_DEMO_URL }}
+  DEFAULT_TENANT_ID: ${{ secrets.DEFAULT_TENANT_ID }}
+  ENVIRONMENT: production
+
+jobs:
+  # ── HN Ingestion ──────────────────────
+  ingest_hn:
+    if: github.event.schedule == '0 2 1 * *' || github.event.inputs.job == 'ingest_hn'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.ingest_hn
+
+  # ── EDGAR Ingestion ───────────────────
+  ingest_edgar:
+    if: github.event.schedule == '0 5 * * *' || github.event.inputs.job == 'ingest_edgar'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.ingest_edgar
+
+  # ── Reddit Posts ──────────────────────
+  ingest_reddit_posts:
+    if: github.event.schedule == '0 * * * *' || github.event.inputs.job == 'ingest_reddit_posts'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.ingest_reddit_posts
+
+  # ── Reddit Watchlist ──────────────────
+  monitor_reddit_users:
+    if: github.event.schedule == '30 * * * *' || github.event.inputs.job == 'monitor_reddit_users'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.monitor_reddit_users
+
+  # ── Enrichment ────────────────────────
+  enrich_leads:
+    if: github.event.schedule == '*/15 * * * *' || github.event.inputs.job == 'enrich_leads'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.enrich_leads
+
+  # ── Email Campaign ───────────────────
+  send_emails:
+    if: github.event.schedule == '*/15 13-22 * * 1-5' || github.event.inputs.job == 'send_emails'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.send_emails
+
+  # ── Reply Processor ──────────────────
+  process_replies:
+    if: github.event.schedule == '*/5 * * * *' || github.event.inputs.job == 'process_replies'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.process_replies
+
+  # ── LinkedIn Queue ──────────────────
+  generate_linkedin_queue:
+    if: github.event.schedule == '0 17 * * *' || github.event.inputs.job == 'generate_linkedin_queue'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r requirements.txt
+      - run: python -m jobs.generate_linkedin_queue

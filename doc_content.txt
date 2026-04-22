@@ -1,0 +1,1657 @@
+Revenue Intelligence Agency
+Outreach Agent
+Technical Build Specification
+Document 2 of 3 — Complete Phase 1 Build
+Architecture, schema, scrapers, agents, templates, endpoints, UX, 4-day plan
+For: Nikhil (developer)
+Build time: 4 days (32-40 hours, AI-assisted)
+Total cost: ~Rs 410/month
+Companion documents:
+Doc 1: Business & Strategy SOP
+Doc 3: Agency Ecosystem Build (RIS Demo + Client Ops + Social Growth)
+
+Table of Contents
+1. System Overview	3
+1.1 What the system does	3
+1.2 Architecture: 5 agents + dashboard	3
+1.3 Design principles	4
+1.4 The kill switch (non-negotiable)	5
+2. Tech Stack	6
+2.1 Services and verified costs	6
+2.2 Language and framework choices	7
+2.3 Why each choice	7
+3. Repository Structure	9
+3.1 Complete folder tree	9
+3.2 Key files explained	10
+4. Database Schema	12
+4.1 Tables overview (12 tables)	12
+4.2 Full SQL: 001_initial_schema.sql	13
+4.3 Full SQL: 002_rls_policies.sql	20
+5. Environment Variables	22
+5.1 Backend variables (complete)	22
+5.2 Frontend variables	23
+5.3 Where to set each	23
+6. Lead Source Catalog (7 Sources)	24
+6.1 HN 'Who's Hiring'	24
+6.2 SEC EDGAR Form D	25
+6.3 Y Combinator directory	26
+6.4 Wellfound job listings	27
+6.5 Twitter funding announcements	28
+6.6 Reddit subreddit scraper	29
+6.7 Apollo.io manual bulk-paste	30
+7. Enrichment Pipeline	32
+7.1 8-step pipeline	32
+7.2 Email pattern matching (5 patterns)	33
+7.3 SMTP verification process	34
+7.4 LinkedIn scraping (public only)	35
+7.5 Token budget and cost estimate	36
+8. ICP Scoring Algorithm	37
+8.1 The scoring function	37
+8.2 Weight justification	38
+9. Email Campaign Engine	39
+9.1 3-email sequence structure	39
+9.2 Complete email templates (all 3)	40
+9.3 Personalization prompts for each step	42
+9.4 Send ramp schedule (7-day)	44
+9.5 Hard stop conditions	44
+9.6 Timezone-aware sending	45
+10. LinkedIn Queue Generator	46
+10.1 Queue composition logic	46
+10.2 5 template variants (complete)	47
+10.3 Template rotation algorithm	49
+11. Reply Classifier	50
+11.1 Gmail polling flow	50
+11.2 Classification prompt (complete)	51
+11.3 Auto-action thresholds (7 intents)	52
+11.4 Cal.com auto-booking integration	53
+12. Reddit Signal Monitor	54
+12.1 Post scraper (subreddit monitor)	54
+12.2 User watchlist tracker	55
+12.3 Signal types and strengths	56
+13. API Endpoints (Complete)	57
+14. Frontend Dashboard	59
+14.1 All 8 pages	59
+14.2 Key UX: the nightly queue	60
+14.3 Keyboard shortcuts	61
+15. Day 0 Setup Checklist	62
+15.1 13 accounts to create tonight	62
+15.2 Exact signup order	63
+15.3 DNS configuration	64
+15.4 Secrets collection	65
+16. 4-Day Build Plan (Hour by Hour)	66
+16.1 Day 1: Foundation + ingestion	66
+16.2 Day 2: Dashboard + campaign + queue	68
+16.3 Day 3: Replies + Reddit + Cal.com	70
+16.4 Day 4: Polish + smoke test	71
+17. Critical Implementation Notes	73
+18. Deployment & Operations	75
+1. System Overview
+1.1 What the system does
+The Outreach Agent is the machine that fills your calendar with demo calls. It automates the entire top-of-funnel of your agency: lead discovery, enrichment, scoring, email outreach, LinkedIn queue drafting, reply classification, and demo booking. It runs 24/7 on free-tier infrastructure and requires approximately 30 minutes per day of your time (the nightly LinkedIn session).
+Concrete outputs per month:
+400-800 new qualified leads discovered and enriched from 7 sources
+1,000-1,500 emails sent (50/day after 7-day ramp)
+200-300 LinkedIn connection requests + follow-ups (manual via you, drafted by system)
+50-100 replies classified and auto-actioned
+8-15 demo calls booked on Cal.com
+2-3 signed clients closed (your job on the demo call)
+1.2 Architecture: 5 agents + dashboard
+Five specialized agents share a Supabase database. Each agent has one job. They communicate through the database — no direct calls between agents. This keeps the system debuggable (one agent can break without bringing others down) and extensible (swap one agent's implementation without touching the others).
+
+Plus a React dashboard for you (the operator): view leads, work the nightly LinkedIn queue, approve flagged replies, manage campaigns, see metrics.
+1.3 Design principles
+Free-tier everything: No paid APIs, no paid databases, no paid hosting. Total ongoing cost is Rs 410/month (Google Workspace + domain amortized + OpenAI usage). Paid upgrades deferred until revenue justifies them.
+Human-in-the-loop for high-risk channels: Email is automated (Resend API has low ban risk). LinkedIn is drafted by system, sent manually by you (LinkedIn bans automation). Reddit is discovery only, never automated DMs (Reddit community culture forbids it).
+Idempotent by default: Every scheduled job can be re-run safely. No job depends on exact-once execution. GitHub Actions cron drift is expected and handled gracefully.
+Kill switch protection: Email sending is blocked at two layers until the Loom demo URL is recorded and pasted into the campaign config. Prevents burning prospects before demo exists.
+Single-tenant but multi-tenant-ready: tenant_id exists in every table. RLS is configured. You're the only user in v1, but the schema supports future expansion without migration pain.
+Broad ICP initially: MIN_ICP_SCORE_TO_SEND starts at 0. Every lead gets scored but not disqualified. Tighten the threshold after 50 leads based on real conversion data.
+1.4 The kill switch (non-negotiable)
+This is the most important safety feature of the entire system. Read carefully.
+Why it exists
+The Outreach Agent is fully functional 8+ days BEFORE the RIS Demo is ready (Doc 3). If emails go out before you have a demo to show, you burn through your best prospects on empty promises. Cold outreach works exactly once per person. These are prospects you cannot re-contact later when your demo is ready.
+Two-layer protection
+Both conditions must be true for emails to send:
+EMAIL_SENDING_ENABLED environment variable set to 'true' in Railway
+LOOM_DEMO_URL campaign config field set to a valid URL
+Both are toggleable from the /campaigns page. The Home page shows current state of both prominently.
+When to turn it on
+After ALL of the following:
+RIS Demo built and working with mock AcmeSaaS data
+You've recorded the 2-minute Loom walkthrough
+LOOM_DEMO_URL set in /campaigns
+You've tested full email by sending to yourself and clicking Loom URL
+You have 50+ enriched leads queued
+ONLY THEN: flip EMAIL_SENDING_ENABLED to 'true'. The 7-day ramp begins.
+2. Tech Stack
+2.1 Services and verified costs
+All pricing verified against current documentation as of April 2026.
+
+Total ongoing: approximately Rs 395-695/month ($5-9 USD).
+One-time setup: Rs 1,400 (domain Rs 850 + OpenAI credit Rs 500).
+2.2 Language and framework choices
+Backend: Python 3.11 + FastAPI + SQLAlchemy 2.0 + Pydantic v2. Matches Nikhil's existing stack (ArchitectPPT, Agentic Concierge).
+Frontend: React 18 + Vite + TypeScript + TailwindCSS + shadcn/ui. Same stack as ArchitectPPT dashboard.
+Scrapers: Python. HN via official API. SEC EDGAR via RSS feed. YC/Wellfound via Playwright headless. Twitter via Nitter. Reddit via PRAW (official API).
+Worker jobs: Python scripts run by GitHub Actions cron. No Celery, no Redis queue — unnecessary complexity for this volume.
+Auth: Supabase Auth with magic link. You're the only user in v1.
+LLM: OpenAI Python SDK behind a thin wrapper (packages/shared/llm_client.py) so we can swap providers without touching business logic.
+2.3 Why each choice
+Why Supabase over raw Postgres
+Supabase gives us: Postgres + built-in auth (magic link) + Row-Level Security + automatic API generation + real-time subscriptions + file storage. Free tier is 500MB, enough for ~200K leads. Alternative self-hosted Postgres would need us to build auth, RLS, API layer ourselves — multi-week effort we're avoiding.
+Why Resend over SendGrid/Mailgun
+Resend's free tier: 3,000 emails/month, 100/day, custom domain, API access, webhooks, commercial use OK. SendGrid removed their free tier in 2025. Mailgun's free is limited to verified recipients only. Resend is the clean choice.
+Why Railway over Render/Fly.io
+Railway Free tier after trial: $1/mo credit indefinitely, 0.5GB RAM, 3 services. Enough for our FastAPI backend. Fly.io requires a credit card even on 'free' tier. Render Free has cold-start delays that break webhook responsiveness.
+Why Cloudflare Pages over Vercel
+Vercel Hobby is explicitly non-commercial per ToS. Cloudflare Pages allows commercial use on free tier + unlimited bandwidth + same Git-push-to-deploy workflow. No reason to use Vercel.
+Why GitHub Actions over Railway cron
+Railway Free tier removed cron jobs after the 30-day trial. GitHub Actions gives 2000 free minutes/month — more than enough for our cron schedule.
+Why gpt-5.4-mini + gpt-5.4-nano
+Mini for personalization (initial email + complex classifications): better quality. Nano for bulk ops (industry classification, reply classification, follow-up emails): 1/10th the cost. Split by task complexity.
+3. Repository Structure
+3.1 Complete folder tree
+Single monorepo on GitHub. Structure:
+outreach-agent/
+├── apps/
+│   ├── api/                         # FastAPI backend (Railway)
+│   │   ├── main.py                  # FastAPI entry point
+│   │   ├── config.py                # Env var loading
+│   │   ├── routers/
+│   │   │   ├── leads.py             # /leads endpoints
+│   │   │   ├── queue.py             # /linkedin-queue
+│   │   │   ├── replies.py           # /replies
+│   │   │   ├── reddit.py            # /reddit/signals, /reddit/watchlist
+│   │   │   ├── campaigns.py         # /campaigns, kill-switch toggle
+│   │   │   ├── metrics.py           # /metrics
+│   │   │   ├── webhooks.py          # Resend, Cal.com webhooks
+│   │   │   └── imports.py           # Apollo manual import
+│   │   ├── services/                # Business logic
+│   │   │   ├── lead_service.py
+│   │   │   ├── campaign_service.py
+│   │   │   └── metrics_service.py
+│   │   ├── models/                  # Pydantic schemas
+│   │   │   ├── lead.py
+│   │   │   ├── campaign.py
+│   │   │   └── reply.py
+│   │   ├── middleware/
+│   │   │   └── auth.py              # Supabase JWT verification
+│   │   ├── Dockerfile
+│   │   ├── railway.json
+│   │   └── requirements.txt
+│   │
+│   └── web/                         # React dashboard (Cloudflare Pages)
+│       ├── src/
+│       │   ├── pages/
+│       │   │   ├── Home.tsx
+│       │   │   ├── Leads.tsx
+│       │   │   ├── LeadDetail.tsx
+│       │   │   ├── Queue.tsx            # Nightly LinkedIn workflow
+│       │   │   ├── Inbox.tsx            # Reply approvals
+│       │   │   ├── Reddit.tsx           # Signals + watchlist
+│       │   │   ├── Campaigns.tsx        # Config + kill switch
+│       │   │   ├── Metrics.tsx
+│       │   │   └── Import.tsx           # Apollo manual paste
+│       │   ├── components/
+│       │   │   ├── Layout.tsx
+│       │   │   ├── Sidebar.tsx
+│       │   │   ├── LeadTable.tsx
+│       │   │   ├── QueueCard.tsx
+│       │   │   ├── ReplyCard.tsx
+│       │   │   └── SignalCard.tsx
+│       │   ├── lib/
+│       │   │   ├── supabase.ts
+│       │   │   └── api.ts               # Fetch wrapper
+│       │   ├── App.tsx
+│       │   └── main.tsx
+│       ├── package.json
+│       ├── tailwind.config.js
+│       ├── vite.config.ts
+│       └── wrangler.toml            # Cloudflare Pages config
+│
+├── jobs/                            # GitHub Actions workers
+│   ├── ingest_hn.py                 # Monthly: HN Who's Hiring
+│   ├── ingest_edgar.py              # Daily: SEC Form D filings
+│   ├── ingest_yc.py                 # Biannual: YC batches
+│   ├── ingest_wellfound.py          # Daily: Wellfound
+│   ├── ingest_twitter.py            # Daily: funding announcements
+│   ├── ingest_reddit_posts.py       # Hourly: subreddit signals
+│   ├── monitor_reddit_users.py      # Hourly: watchlist activity
+│   ├── enrich_leads.py              # Every 15 min
+│   ├── score_leads.py               # Inline with enrich
+│   ├── send_emails.py               # Every 15 min US hours
+│   ├── process_replies.py           # Every 5 min
+│   ├── generate_linkedin_queue.py   # Daily 22:30 IST
+│   └── weekly_digest.py             # Sunday 23:00 IST
+│
+├── packages/shared/                 # Shared Python library
+│   ├── __init__.py
+│   ├── supabase_client.py           # Singleton Supabase client
+│   ├── llm_client.py                # OpenAI wrapper, provider-swappable
+│   ├── gmail_client.py              # Gmail API for inbound
+│   ├── resend_client.py             # Resend API for outbound
+│   ├── reddit_client.py             # PRAW wrapper
+│   ├── google_cse_client.py         # Google Custom Search
+│   ├── smtp_verify.py               # Email pattern + SMTP VRFY
+│   ├── linkedin_scraper.py          # Public LinkedIn scraping
+│   ├── models.py                    # Shared Pydantic models
+│   └── constants.py                 # Industry tags, templates, thresholds
+│
+├── db/
+│   ├── migrations/
+│   │   ├── 001_initial_schema.sql
+│   │   ├── 002_rls_policies.sql
+│   │   └── 003_seed_campaign.sql
+│   └── README.md
+│
+├── .github/workflows/
+│   ├── ci.yml                       # Lint + test on PR
+│   ├── deploy_api.yml               # Railway deploy on main
+│   ├── deploy_web.yml               # Cloudflare Pages deploy on main
+│   ├── cron_ingest.yml              # HN monthly, EDGAR daily, etc
+│   ├── cron_reddit.yml              # Hourly Reddit
+│   ├── cron_enrich.yml              # Every 15 min
+│   ├── cron_campaign.yml            # Every 15 min US hours
+│   ├── cron_replies.yml             # Every 5 min
+│   ├── cron_queue.yml               # Daily 22:30 IST
+│   └── cron_digest.yml              # Sunday 23:00 IST
+│
+├── tests/
+│   ├── test_scoring.py
+│   ├── test_email_patterns.py
+│   └── test_classifier.py
+│
+├── .env.example
+├── .gitignore
+├── README.md
+└── pyproject.toml
+3.2 Key files explained
+apps/api/main.py: FastAPI app with CORS, Sentry, health check, router includes. Deployed to Railway.
+apps/web/src/App.tsx: React Router setup with protected routes. Auth via Supabase JS client.
+jobs/*.py: Standalone Python scripts. Each has a main() function and is runnable via `python jobs/ingest_hn.py`. GitHub Actions invokes them on cron.
+packages/shared/: Imported by both apps/api and jobs. Contains all external integrations.
+db/migrations/: SQL files you paste into Supabase SQL Editor in order.
+.env.example: Template for .env with every required variable. Committed. The actual .env is gitignored.
+4. Database Schema
+4.1 Tables overview (12 tables)
+
+4.2 Full SQL: db/migrations/001_initial_schema.sql
+Paste this directly into Supabase SQL Editor. Ready to run without modification.
+-- ============================================================================
+-- Outreach Agent - Initial Schema (001)
+-- Apply via: Supabase Dashboard > SQL Editor > paste > Run
+-- ============================================================================
+ 
+-- TENANTS & USERS -----------------------------------------------------------
+ 
+CREATE TABLE tenants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+ 
+CREATE TABLE users (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'owner'
+    CHECK (role IN ('owner','admin','viewer')),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_users_tenant ON users(tenant_id);
+ 
+-- INGESTION STAGING ---------------------------------------------------------
+ 
+CREATE TABLE raw_leads (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source TEXT NOT NULL CHECK (source IN (
+    'hn','edgar','yc','wellfound','twitter',
+    'reddit_post','reddit_user','apollo_manual','manual'
+  )),
+  company_name TEXT NOT NULL,
+  source_url TEXT,
+  raw_data JSONB NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','processing','processed','duplicate','failed')),
+  scraped_at TIMESTAMPTZ DEFAULT NOW(),
+  processed_at TIMESTAMPTZ,
+  error_message TEXT
+);
+CREATE INDEX idx_raw_leads_status ON raw_leads(status)
+  WHERE status = 'pending';
+CREATE INDEX idx_raw_leads_source ON raw_leads(source, scraped_at DESC);
+ 
+-- ENRICHED LEADS ------------------------------------------------------------
+ 
+CREATE TABLE leads (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+ 
+  -- Company info
+  company_name TEXT NOT NULL,
+  company_domain TEXT,
+  company_description TEXT,
+  industry_tags TEXT[] DEFAULT '{}',
+ 
+  -- Contact info
+  ceo_name TEXT,
+  ceo_email TEXT,
+  ceo_linkedin TEXT,
+  reddit_username TEXT,
+ 
+  -- Funding info
+  funding_stage TEXT,
+  funding_amount NUMERIC,
+  funding_date DATE,
+  investors JSONB DEFAULT '[]',
+ 
+  -- Team info
+  employee_count INT,
+  has_cfo BOOLEAN,
+ 
+  -- Scoring
+  icp_score INT CHECK (icp_score BETWEEN 0 AND 100),
+  enrichment_confidence INT CHECK (enrichment_confidence BETWEEN 0 AND 100),
+ 
+  -- State
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN (
+    'new','enriched','scored','sequenced','replied','booked',
+    'signed','rejected','nurture','needs_review','archived'
+  )),
+ 
+  -- Metadata
+  enrichment_data JSONB DEFAULT '{}',
+  timezone TEXT DEFAULT 'America/New_York',
+  sources TEXT[] DEFAULT '{}',
+ 
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_leads_tenant_status ON leads(tenant_id, status);
+CREATE INDEX idx_leads_icp_score ON leads(tenant_id, icp_score DESC);
+CREATE UNIQUE INDEX idx_leads_domain_unique ON leads(tenant_id, company_domain)
+  WHERE company_domain IS NOT NULL;
+CREATE INDEX idx_leads_email ON leads(ceo_email) WHERE ceo_email IS NOT NULL;
+ 
+-- CAMPAIGNS -----------------------------------------------------------------
+ 
+CREATE TABLE campaigns (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','linkedin')),
+  config JSONB NOT NULL DEFAULT '{}',
+  -- Expected config keys:
+  --   loom_url: Loom walkthrough URL (REQUIRED for email sends)
+  --   min_score_to_send: 0-100, leads below this skipped
+  --   ramp_schedule: [{day_range_start, day_range_end, daily_cap}]
+  --   templates: {step_1_system, step_1_user, step_2_*, step_3_*}
+  --   send_window_start_hour: 9 (lead-local)
+  --   send_window_end_hour: 10
+  --   send_days: ['mon','tue','wed','thu','fri']
+  is_active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_campaigns_tenant ON campaigns(tenant_id, is_active);
+ 
+CREATE TABLE campaign_steps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  campaign_id UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  current_step INT NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending','in_progress','completed','stopped')),
+  next_action_due_at TIMESTAMPTZ,
+  last_action_at TIMESTAMPTZ,
+  stop_reason TEXT,
+  UNIQUE(lead_id, campaign_id)
+);
+CREATE INDEX idx_campaign_steps_due ON campaign_steps(next_action_due_at)
+  WHERE state IN ('pending','in_progress');
+ 
+-- MESSAGES ------------------------------------------------------------------
+ 
+CREATE TABLE messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  campaign_step_id UUID REFERENCES campaign_steps(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','linkedin')),
+  direction TEXT NOT NULL CHECK (direction IN ('outbound','inbound')),
+  subject TEXT,
+  body TEXT NOT NULL,
+  sent_at TIMESTAMPTZ,
+  delivered_at TIMESTAMPTZ,
+  opened_at TIMESTAMPTZ,
+  replied_at TIMESTAMPTZ,
+  bounced_at TIMESTAMPTZ,
+  resend_id TEXT,
+  gmail_message_id TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_messages_lead ON messages(lead_id, created_at DESC);
+CREATE INDEX idx_messages_resend ON messages(resend_id) WHERE resend_id IS NOT NULL;
+CREATE INDEX idx_messages_gmail ON messages(gmail_message_id) WHERE gmail_message_id IS NOT NULL;
+ 
+-- RATE LIMIT ----------------------------------------------------------------
+ 
+CREATE TABLE daily_send_limits (
+  date DATE NOT NULL,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  limit_count INT NOT NULL,
+  sent_count INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, tenant_id)
+);
+ 
+-- LINKEDIN QUEUE ------------------------------------------------------------
+ 
+CREATE TABLE linkedin_queue (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL CHECK (stage IN (
+    'connect','followup_0','followup_3','followup_8','breakup'
+  )),
+  draft_text TEXT NOT NULL,
+  template_used TEXT,
+  status TEXT NOT NULL DEFAULT 'queued'
+    CHECK (status IN ('queued','sent','accepted','replied','skipped','failed')),
+  queued_at TIMESTAMPTZ DEFAULT NOW(),
+  marked_sent_at TIMESTAMPTZ,
+  marked_accepted_at TIMESTAMPTZ
+);
+CREATE INDEX idx_linkedin_queue_status
+  ON linkedin_queue(tenant_id, status, queued_at DESC);
+ 
+-- REPLIES -------------------------------------------------------------------
+ 
+CREATE TABLE replies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  raw_text TEXT NOT NULL,
+  classification TEXT NOT NULL CHECK (classification IN (
+    'interested','pricing_question','timing_objection',
+    'competitor_mention','not_interested','who_are_you','other'
+  )),
+  confidence INT CHECK (confidence BETWEEN 0 AND 100),
+  proposed_action TEXT,
+  proposed_reply TEXT,
+  status TEXT NOT NULL DEFAULT 'pending_review'
+    CHECK (status IN ('pending_review','auto_actioned','approved','dismissed')),
+  actioned_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_replies_status ON replies(status, created_at DESC)
+  WHERE status = 'pending_review';
+ 
+-- REDDIT --------------------------------------------------------------------
+ 
+CREATE TABLE reddit_watchlist (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  reddit_username TEXT NOT NULL UNIQUE,
+  linked_lead_id UUID REFERENCES leads(id) ON DELETE SET NULL,
+  confidence_is_founder INT CHECK (confidence_is_founder BETWEEN 0 AND 100),
+  reason_added TEXT,
+  last_activity_at TIMESTAMPTZ,
+  is_active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX idx_reddit_watchlist_active ON reddit_watchlist(tenant_id, is_active);
+ 
+CREATE TABLE reddit_signals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  lead_id UUID REFERENCES leads(id) ON DELETE SET NULL,
+  reddit_username TEXT,
+  subreddit TEXT NOT NULL,
+  post_url TEXT NOT NULL,
+  post_title TEXT,
+  post_snippet TEXT,
+  signal_type TEXT NOT NULL CHECK (signal_type IN (
+    'funding_announcement','finance_ops_question','cfo_search',
+    'revenue_concern','hiring_spike','other'
+  )),
+  signal_strength INT CHECK (signal_strength BETWEEN 0 AND 100),
+  detected_at TIMESTAMPTZ DEFAULT NOW(),
+  surfaced_to_dashboard BOOLEAN DEFAULT false,
+  actioned_at TIMESTAMPTZ
+);
+CREATE INDEX idx_reddit_signals_surfaced
+  ON reddit_signals(tenant_id, detected_at DESC)
+  WHERE surfaced_to_dashboard = false;
+CREATE INDEX idx_reddit_signals_strength ON reddit_signals(signal_strength DESC);
+ 
+-- UPDATED_AT TRIGGERS -------------------------------------------------------
+ 
+CREATE OR REPLACE FUNCTION update_updated_at() RETURNS TRIGGER AS $$
+BEGIN NEW.updated_at = NOW(); RETURN NEW; END;
+$$ LANGUAGE plpgsql;
+ 
+CREATE TRIGGER trg_tenants_updated BEFORE UPDATE ON tenants
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+CREATE TRIGGER trg_leads_updated BEFORE UPDATE ON leads
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+4.3 Full SQL: db/migrations/002_rls_policies.sql
+Apply AFTER 001_initial_schema.sql.
+-- Enable RLS on all multi-tenant tables
+ALTER TABLE tenants            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE leads              ENABLE ROW LEVEL SECURITY;
+ALTER TABLE campaigns          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE campaign_steps     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE messages           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE daily_send_limits  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE linkedin_queue     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE replies            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reddit_watchlist   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reddit_signals     ENABLE ROW LEVEL SECURITY;
+ 
+-- raw_leads intentionally WITHOUT RLS
+-- (shared staging, only service role writes)
+ 
+-- Helper function: get current user's tenant_id from JWT
+CREATE OR REPLACE FUNCTION auth.tenant_id() RETURNS UUID
+LANGUAGE sql STABLE AS $$
+  SELECT NULLIF(
+    (auth.jwt() -> 'app_metadata' ->> 'tenant_id'),
+    ''
+  )::UUID;
+$$;
+ 
+-- Policies: every table uses same tenant isolation pattern
+CREATE POLICY tenant_self_access ON tenants
+  FOR ALL USING (id = auth.tenant_id());
+CREATE POLICY tenant_users ON users
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON leads
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON campaigns
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON campaign_steps
+  FOR ALL USING (EXISTS (
+    SELECT 1 FROM leads WHERE leads.id = campaign_steps.lead_id
+    AND leads.tenant_id = auth.tenant_id()
+  ));
+CREATE POLICY tenant_isolation ON messages
+  FOR ALL USING (EXISTS (
+    SELECT 1 FROM leads WHERE leads.id = messages.lead_id
+    AND leads.tenant_id = auth.tenant_id()
+  ));
+CREATE POLICY tenant_isolation ON daily_send_limits
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON linkedin_queue
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON replies
+  FOR ALL USING (EXISTS (
+    SELECT 1 FROM messages m
+    JOIN leads l ON l.id = m.lead_id
+    WHERE m.id = replies.message_id
+    AND l.tenant_id = auth.tenant_id()
+  ));
+CREATE POLICY tenant_isolation ON reddit_watchlist
+  FOR ALL USING (tenant_id = auth.tenant_id());
+CREATE POLICY tenant_isolation ON reddit_signals
+  FOR ALL USING (tenant_id = auth.tenant_id());
+ 
+-- Service role bypasses RLS automatically; scheduled jobs use service key
+5. Environment Variables
+5.1 Backend variables (complete list)
+# ============================================================================
+# Outreach Agent - Backend Environment Variables
+# Used by: apps/api (Railway) + jobs/* (GitHub Actions)
+# ============================================================================
+ 
+# --- Supabase ---------------------------------------------------------------
+SUPABASE_URL=https://xxx.supabase.co
+SUPABASE_ANON_KEY=eyJhbGciOi...
+SUPABASE_SERVICE_KEY=eyJhbGciOi...  # Service role for scheduled jobs only
+ 
+# --- OpenAI -----------------------------------------------------------------
+OPENAI_API_KEY=sk-proj-...
+LLM_MODEL_PRIMARY=gpt-5.4-mini     # For personalization + complex tasks
+LLM_MODEL_SECONDARY=gpt-5.4-nano   # For classification + bulk tasks
+ 
+# --- Resend (email sending) -------------------------------------------------
+RESEND_API_KEY=re_...
+RESEND_FROM_EMAIL=nikhil@yourdomain.com
+RESEND_FROM_NAME=Nikhil
+RESEND_WEBHOOK_SECRET=whsec_...    # For verifying inbound webhooks
+ 
+# --- Gmail (reply reading) --------------------------------------------------
+GMAIL_OAUTH_CLIENT_ID=...
+GMAIL_OAUTH_CLIENT_SECRET=...
+GMAIL_REFRESH_TOKEN=...            # Generated via local OAuth flow Day 3
+GMAIL_USER_EMAIL=your.personal@gmail.com
+ 
+# --- Reddit (PRAW) ----------------------------------------------------------
+REDDIT_CLIENT_ID=...
+REDDIT_CLIENT_SECRET=...
+REDDIT_USER_AGENT=OutreachAgent/1.0 by /u/yourusername
+ 
+# --- Cal.com ---------------------------------------------------------------
+CALCOM_BOOKING_URL=https://cal.com/nikhil/15min
+CALCOM_WEBHOOK_SECRET=...          # For verifying booking webhooks
+ 
+# --- Google Custom Search (CEO lookup) -------------------------------------
+GOOGLE_CSE_API_KEY=...
+GOOGLE_CSE_ENGINE_ID=...
+ 
+# --- KILL SWITCH (CRITICAL) -------------------------------------------------
+LOOM_DEMO_URL=                     # EMPTY until RIS Demo Loom recorded
+EMAIL_SENDING_ENABLED=false        # MUST be 'true' for any sends
+MIN_ICP_SCORE_TO_SEND=0            # Broad ICP phase: 0
+ 
+# --- Tenant -----------------------------------------------------------------
+DEFAULT_TENANT_ID=<uuid from Supabase after INSERT>
+ 
+# --- Monitoring -------------------------------------------------------------
+SENTRY_DSN=https://...@sentry.io/...
+ 
+# --- Misc -------------------------------------------------------------------
+ENVIRONMENT=production             # 'development' locally
+LOG_LEVEL=INFO
+5.2 Frontend variables (Cloudflare Pages)
+VITE_SUPABASE_URL=https://xxx.supabase.co
+VITE_SUPABASE_ANON_KEY=eyJhbGciOi...
+VITE_API_BASE_URL=https://outreach-api.up.railway.app
+VITE_ENVIRONMENT=production
+5.3 Where to set each
+
+6. Lead Source Catalog (7 Sources)
+Each source has different cadence, yield, and reliability. Combined they produce 400-800 qualified leads per month.
+6.1 HN 'Who's Hiring'
+File: jobs/ingest_hn.py
+Cadence: Monthly on the 1st at 02:00 UTC
+Yield: 15-25 leads/month
+Source URL: https://hacker-news.firebaseio.com/v0/askstories.json
+Logic:
+Fetch HN Ask stories list via official Firebase API (no auth required)
+Find newest story with title matching /^Ask HN: Who is hiring\?/
+Fetch all kids (top-level comments) via /item/{id}.json
+For each comment, regex-match funding keywords: 'Series A', 'Series B', 'Series C', 'raised', 'YC W\d+', 'YC S\d+', 'backed by'
+Extract company name from pipe-separated format: 'CompanyName | Role | Location | Funding'
+Dedupe by company name (case-insensitive)
+Insert into raw_leads with source='hn', raw_data containing comment text + HN comment URL
+6.2 SEC EDGAR Form D
+File: jobs/ingest_edgar.py
+Cadence: Daily at 05:00 UTC
+Yield: 200-500 leads/month (highest volume source)
+Source URL: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&type=D&dateb=&owner=include&count=40&output=atom
+Logic:
+Fetch EDGAR RSS feed of recent Form D filings (XML/Atom format)
+Parse each filing entry: company name, CIK, filing date, filing URL
+For each filing, fetch the SEC filing page and parse the Form D HTML
+Extract: total offering amount raised, industry code (SIC), state of incorporation
+Filter for tech SIC codes: 7370-7379 (services-computer), 7389 (services-business), 3674 (semiconductors), 7372 (software)
+Filter to US-only filings
+Filter to offerings between $500K and $50M
+Insert into raw_leads with source='edgar', raw_data containing filing URL + amount + SIC + state
+SEC EDGAR is legal, free, public government data. No ToS issues. Fresh funding data within 15 days of raise. The highest-quality source in our catalog.
+6.3 Y Combinator directory
+File: jobs/ingest_yc.py
+Cadence: January 2 + June 2 yearly at 03:00 UTC
+Yield: 30-50 leads per batch (two batches/year)
+Source URL: https://www.ycombinator.com/companies
+Logic:
+Use Playwright headless browser (runs in GitHub Actions, not Railway due to RAM)
+Navigate to ycombinator.com/companies with filters: batch=current, status=active, industry=B2B+SaaS+Fintech
+Scroll to load all results (infinite scroll pagination)
+For each company card, extract: name, website, one-line description, team size, logo URL
+Insert into raw_leads with source='yc', raw_data containing full card data
+6.4 Wellfound job listings
+File: jobs/ingest_wellfound.py
+Cadence: Daily at 03:00 UTC
+Yield: 20-40 leads/month
+Source URL: https://wellfound.com/jobs
+Logic:
+Playwright headless browser
+Filter: location=US, company_size=11-200, markets=SaaS+Fintech+AI+Healthcare
+Scrape first 3 pages of job listings
+Aggregate by company: count open roles per company
+Keep only companies with 5+ open roles (burning cash = funded)
+For each company, visit their profile page and extract: name, website, team size, funding stage from profile bio
+Insert into raw_leads with source='wellfound'
+6.5 Twitter funding announcements
+File: jobs/ingest_twitter.py
+Cadence: Daily at 04:00 UTC
+Yield: 30-60 leads/month (flaky)
+Source URL: Nitter public instances (e.g., nitter.net, nitter.privacydev.net)
+Logic:
+Try Nitter instances in priority order (fallback if first is down)
+Scrape timelines of VC accounts: a16z, Sequoia, YC, Bessemer, Accel, Kleiner, Founders Fund, Benchmark
+Get last 24h of tweets per account
+Regex-match funding announcements: 'excited to announce', 'led our Series [A-D]', 'seed round', 'led by'
+Extract: company name (@mention or capitalized word), round size (dollar amount), investor list
+Insert into raw_leads with source='twitter'
+Nitter instances go down frequently. Build fallback logic with 3-5 instance URLs. If all fail, log and continue — don't fail the cron job.
+6.6 Reddit subreddit scraper
+File: jobs/ingest_reddit_posts.py
+Cadence: Hourly
+Yield: 100-200 leads/month
+Library: PRAW (Python Reddit API Wrapper)
+Subreddits to monitor:
+r/SaaS
+r/startups
+r/Entrepreneur
+r/YCombinator
+r/SaaSMarketing
+r/smallbusiness (when founder-posted)
+r/indiehackers
+Logic:
+PRAW client authenticated with Reddit app credentials (script type app)
+For each subreddit, fetch submissions from last 1 hour
+Match title/body against signal patterns:
+Funding: 'just raised', 'series [a-d]', 'closed round', 'led by'
+Finance ops: 'how do you handle', 'first finance hire', 'bookkeeper', 'fractional cfo'
+Revenue pain: 'our mrr', 'churn is killing', 'failed payments'
+CFO search: 'looking for cfo', 'fractional cfo', 'finance lead'
+Hiring spike: 'we're hiring', 'expanding team', '[0-9]+ open roles'
+For each match, insert into raw_leads with source='reddit_post' AND insert into reddit_signals with signal_type + strength
+6.7 Apollo.io manual bulk-paste
+Not automated. Dashboard page /import with CSV paste form.
+Yield: 100-500 leads/month depending on how often you use Apollo
+Why manual: Apollo's free tier has 10 exports/month limit (hard wall). But you can reveal 10K contacts/month inside their UI. Workaround:
+Sign up Apollo using nikhil@yourdomain.com (NOT Gmail — Gmail gets 100 credits only, domain gets 10K)
+Log in to Apollo, search for funded founders using their filters
+Reveal contact info inside Apollo (uses reveal credits, not export credits)
+Copy the list to clipboard (Apollo's UI supports this)
+Paste into /import form in dashboard
+System parses CSV format (Apollo standard: name, email, company, title, linkedin_url, industry) and creates raw_leads rows with source='apollo_manual'
+Every imported lead then goes through normal enrichment + scoring
+Apollo provides pre-enriched contact info (name + email + LinkedIn). For apollo_manual leads, the enrichment pipeline can skip CEO lookup and email pattern matching — Apollo already found them. This saves significant enrichment time.
+7. Enrichment Pipeline
+7.1 8-step pipeline
+File: jobs/enrich_leads.py. Runs every 15 minutes. Processes up to 20 pending raw_leads per invocation.
+For each raw_lead, the enrichment agent runs these 8 steps in order. If any step fails non-critically, the pipeline continues with partial data; the lead's enrichment_confidence reflects how complete the data is.
+Dedupe check: query leads table for existing row with matching company_domain. If found, mark raw_lead status='duplicate' and stop.
+Find company domain: try common TLDs (.com, .io, .co, .ai) by testing HTTP 200 response. Cache result.
+Industry classification: fetch homepage HTML, pass first 2000 chars to gpt-5.4-nano with prompt asking to classify into tags from this list: [saas, fintech, healthtech, ai_ml, marketplace, ecommerce, b2b, b2c, dev_tools, other]. Cost: ~$0.0002 per lead.
+Find CEO via Google Custom Search API: query `site:linkedin.com/in "CEO" "{company}"` OR `"Founder" "{company}"`. Extract first result's name and LinkedIn URL.
+Email pattern matching: try 5 standard patterns (see 7.2) against the company domain. For each pattern, verify via SMTP VRFY (see 7.3). Use first successful match.
+Employee count: scrape company's LinkedIn page 'About' section for employee range (public data).
+CFO detection: scrape LinkedIn People tab with filters for titles containing 'CFO', 'VP Finance', 'Head of Finance', 'Controller'. Set has_cfo to true if any found.
+Reddit username linking: if source was reddit_post or reddit_user, copy reddit_username from raw_data into leads.reddit_username. Also add to reddit_watchlist if they have founder flair.
+After all 8 steps, compute enrichment_confidence as weighted average of successful steps. If < 70, set status='needs_review' and flag in dashboard for manual check. Otherwise set status='enriched' and move to scoring.
+7.2 Email pattern matching (5 patterns)
+For each lead with known ceo_name and company_domain, try these patterns in order. First one that passes SMTP verification wins.
+
+If none verify, store the best guess (pattern #1) with enrichment_data.email_verified=false. The lead still gets scored but loses 10 points (CEO email signal).
+7.3 SMTP verification process
+File: packages/shared/smtp_verify.py. Uses the smtplib standard library.
+Verification steps:
+DNS MX lookup for the email domain. If no MX records, email invalid.
+Connect to MX server on port 25 (fallback to 587 if blocked).
+Send HELO with your domain.
+Send MAIL FROM: empty.
+Send RCPT TO: the email being verified.
+Read response code:
+250 = valid
+550 = invalid
+451/452/4xx = temporary failure (retry later)
+Send QUIT and close connection.
+Many servers implement 'catch-all' mailboxes that accept any email to their domain. In that case, verification returns 250 even for invalid addresses. Track this in enrichment_data.catch_all_detected flag. Send to these addresses carefully and expect higher bounce rates.
+7.4 LinkedIn scraping (public only)
+File: packages/shared/linkedin_scraper.py. Uses requests + BeautifulSoup. No LinkedIn API, no browser automation, no login.
+What we scrape (public data only):
+Company page: name, tagline, industry, employee count range, HQ location
+Company People tab (public view, first 10 results): job titles for CFO detection
+What we never do:
+Log in to LinkedIn (against ToS, account gets banned)
+Send connection requests programmatically (bans account)
+Scrape private profiles
+Use LinkedIn Sales Navigator API (paid, out of scope)
+LinkedIn scraping is best-effort. Expect 20-30% of attempts to fail with captcha or empty response. Never let a LinkedIn scrape failure block the enrichment pipeline — mark the field as null and move on.
+7.5 Token budget and cost estimate
+
+At 500 leads/month: approximately Rs 210 ($2.50) in OpenAI costs. Budget Rs 500/month hard spend limit in OpenAI dashboard to prevent runaway.
+8. ICP Scoring Algorithm
+8.1 The scoring function
+File: jobs/score_leads.py. Pure function, no LLM call. Runs inline after enrichment. Complete implementation:
+from datetime import date
+from typing import Optional
+from packages.shared.models import Lead
+ 
+ICP_INDUSTRIES = {'saas', 'fintech', 'healthtech', 'ai_ml', 'marketplace'}
+ 
+def calculate_icp_score(lead: Lead) -> int:
+    """
+    Returns 0-100 based on 6 weighted signals.
+    Higher score = better ICP match.
+    During broad-ICP phase, all leads are sent regardless of score.
+    After 50 leads, raise MIN_ICP_SCORE_TO_SEND threshold based on conversion data.
+    """
+    score = 0
+    today = date.today()
+ 
+    # Signal 1: Funding recency (weight 25)
+    if lead.funding_date:
+        days_since = (today - lead.funding_date).days
+        if days_since <= 180:
+            score += 25
+        elif days_since <= 365:
+            score += 12
+ 
+    # Signal 2: No CFO on team (weight 20)
+    # Important: has_cfo=False gets points, has_cfo=None gets zero
+    if lead.has_cfo is False:
+        score += 20
+ 
+    # Signal 3: Employee count 10-150 (weight 20)
+    if lead.employee_count:
+        if 10 <= lead.employee_count <= 150:
+            score += 20
+        elif 5 <= lead.employee_count <= 200:
+            score += 10  # partial credit for near-range
+ 
+    # Signal 4: Industry match (weight 15)
+    if lead.industry_tags:
+        if ICP_INDUSTRIES & set(lead.industry_tags):
+            score += 15
+ 
+    # Signal 5: Funding amount sweet spot (weight 10)
+    if lead.funding_amount:
+        if 500_000 <= lead.funding_amount <= 50_000_000:
+            score += 10
+ 
+    # Signal 6: CEO email verified (weight 10)
+    if lead.ceo_email and lead.enrichment_data.get('email_verified'):
+        score += 10
+ 
+    return min(score, 100)  # cap at 100
+8.2 Weight justification
+
+These weights were chosen deliberately to match the business plan's ICP definition. After 50 leads, re-evaluate — if actual conversion data shows different signals drive closes, adjust weights accordingly. The function is pure so re-scoring all existing leads after weight changes is a single SQL migration.
+9. Email Campaign Engine
+9.1 3-email sequence structure
+File: jobs/send_emails.py. Runs every 15 minutes during US business hours (9 AM - 6 PM Eastern) via GitHub Actions cron.
+
+After Day 10 with no response, the lead moves to status='nurture' for 90 days. Then a single revive-attempt email sends, and if still no response, status='archived'.
+9.2 Complete email templates (all 3)
+Email 1 (Day 0): Initial outreach
+Subject:
+Quick question about {company_name}'s revenue stack
+Body template (gets personalized by LLM):
+Hi {first_name},
+ 
+Saw {company_name} raised {funding_amount_formatted} from {lead_investor} 
+{funding_timeframe} — congrats.
+ 
+Quick context: I work with funded SaaS startups to build revenue 
+intelligence systems. I just scanned a similar company's Stripe data 
+and found $4,200/month in failed payment retries they'd never fixed. 
+Figured {company_name} might have similar leaks hiding.
+ 
+I built a quick walkthrough: {loom_url}
+ 
+2 minutes. Shows you the dashboard, AI analyst, and leakage scanner. 
+If it resonates, happy to run a free scan on your data.
+ 
+Worth a 15-minute chat?
+ 
+Nikhil
+Revenue Intelligence for Funded SaaS Startups
+Email 2 (Day 4): Value follow-up
+Subject:
+Re: Quick question about {company_name}'s revenue stack
+Body template:
+Hi {first_name},
+ 
+Following up. Quick benchmark for {company_name}:
+ 
+For {funding_stage} SaaS at your size, typical revenue leakage is 
+$3K-10K/month — failed payment retries, expired cards, legacy 
+pricing. Most founders have no idea this is happening because 
+Stripe doesn't surface it.
+ 
+The system I build finds these in 30 minutes. Last 3 clients 
+recovered $4.2K, $7.8K, and $12K/month respectively.
+ 
+Worth 15 minutes to see the walkthrough?
+ 
+{loom_url}
+ 
+Nikhil
+Email 3 (Day 10): Breakup
+Subject:
+{first_name} — should I close this out?
+Body template:
+Hi {first_name},
+ 
+Last email from me — totally understand if the timing's off.
+ 
+If revenue intelligence is ever on the roadmap, 3 options:
+ 
+1. Reply with "later" and I'll reach back in Q3
+2. Reply with "scan" and I'll run a free leakage scan on your 
+   Stripe (30 min, no strings)
+3. No response and I'll assume not a fit
+ 
+Either way, best of luck scaling {company_name}.
+ 
+Nikhil
+9.3 Personalization prompts for each step
+Step 1 personalization prompt
+System + User prompt for gpt-5.4-mini:
+SYSTEM:
+You are writing cold outreach emails on behalf of Nikhil, who runs an 
+agency that builds Revenue Intelligence Systems for funded SaaS 
+startups at $1,500-3,000/month retainers.
+ 
+Rules:
+- Under 150 words
+- Specific to the lead (use funding amount, investors, industry if known)
+- Conversational, not salesy
+- Single CTA at end
+- No em dashes (user preference)
+- No AI-sounding phrases ('leverage', 'synergy', 'excited to', 'hope 
+  this finds you well')
+- If LOOM_URL is provided, include it naturally in body
+- If LOOM_URL is empty, say 'Happy to share a 3-min walkthrough if 
+  relevant' instead
+- Open with company-specific context (funding, investors, what they do)
+- Hook = specific dollar finding from a similar company's scan
+- Sign off: Nikhil
+ 
+USER:
+Write initial email for:
+Company: {company_name}
+Industry: {industry_tags}
+Funding: {funding_stage}, {funding_amount}, from {investors}
+CEO first name: {ceo_first_name}
+Loom URL: {loom_url_or_empty}
+ 
+Output format: JSON with keys 'subject' and 'body'.
+Step 2 personalization prompt (uses gpt-5.4-nano for cost)
+SYSTEM:
+Write follow-up email. Reference industry benchmark. Ask for 15-min 
+chat. Under 100 words. No em dashes.
+ 
+USER:
+Follow-up email for {company_name} ({industry}). First name: 
+{ceo_first_name}. Stage: {funding_stage}. Loom: {loom_url}.
+ 
+Output JSON: {subject, body}.
+Step 3 breakup prompt
+SYSTEM:
+Write breakup email. 3-option format (later / scan / no response). 
+Under 80 words. Friendly close. No em dashes.
+ 
+USER:
+Breakup email for {company_name}. First name: {ceo_first_name}.
+Output JSON: {subject, body}.
+9.4 Send ramp schedule (7-day)
+Ramps prevent domain reputation damage from cold-start spike. Tracked in daily_send_limits table.
+
+Hard cap: 50/day is the limit of Resend's free tier anyway (100/day total, but we send 3-email sequences so each recipient consumes 1 send slot with 2 future sends scheduled).
+9.5 Hard stop conditions
+Before each send, the engine verifies ALL of these. If any fails, the send is skipped (not failed — just not sent):
+`EMAIL_SENDING_ENABLED` env var equals 'true' (kill switch layer 1)
+`LOOM_DEMO_URL` campaign config field is a valid URL (kill switch layer 2)
+Today's `daily_send_limits.sent_count < limit_count`
+Lead's `icp_score >= MIN_ICP_SCORE_TO_SEND`
+Campaign step's `state == 'pending'`
+Lead's status is NOT in: replied, booked, signed, rejected, archived
+Current time is within 9 AM - 6 PM in lead's timezone
+Current day is Mon-Fri (weekends = no sends)
+Lead has no bounce event on file (check messages.bounced_at)
+9.6 Timezone-aware sending
+Emails send at 9 AM in the LEAD's local timezone, not yours. This matters because:
+A lead in San Francisco (PT) sees 'new email at 9 AM' = likely to read it
+Sending at 9 AM IST (your morning) = 11:30 PM lead-time = buried under overnight email
+Implementation: leads.timezone column stored during enrichment (inferred from company HQ location via LinkedIn). Campaign engine queries leads whose next_action_due_at has passed AND current time in their timezone is within send window.
+10. LinkedIn Queue Generator
+10.1 Queue composition logic
+File: jobs/generate_linkedin_queue.py. Runs daily at 22:30 IST (17:00 UTC) via GitHub Actions cron.
+Target queue size: 10-15 cards per night. Composition:
+
+Priority order: breakups first (time-sensitive), then Day-3, then Day-0, then new connects. This ensures the most time-sensitive items are at the top of your queue.
+10.2 Five template variants (complete)
+LinkedIn detects copy-paste patterns and restricts accounts that look automated. Templates rotate across 5 variants based on lead_id modulo 5. Every lead gets the SAME variant for all stages (feels like one person writing to them).
+Variant A: Funding congrats angle
+Connect (Day 0, 300 char limit):
+Hi {first_name} — saw {company_name} raised {round_type} from 
+{lead_investor}, congrats! I work with funded SaaS on revenue 
+intelligence systems. Would love to connect.
+Follow-up Day 0 (post-accept):
+Thanks for connecting, {first_name}. Quick q: how are you tracking 
+MRR, churn, and runway right now? Most founders I talk to spend 20+ 
+hrs/month on this manually. I built a system that automates it with 
+an AI analyst. Here's a 2-min walkthrough: {loom_url}
+ 
+Worth a 15-min call to see if it fits?
+Follow-up Day 3:
+{first_name} — did the walkthrough land okay? Happy to run a free 
+revenue leakage scan on your Stripe (finds typically $3K-10K/month 
+in recoverable revenue). 30 min, zero commitment. Interested?
+Day 8 breakup:
+{first_name} — last nudge. If revenue ops isn't a priority right 
+now, totally get it. Reply 'later' and I'll reach back in Q3. 
+Otherwise I'll assume not a fit and let this go. Either way good 
+luck scaling {company_name}.
+Variant B: Pain identification angle
+Connect:
+Hi {first_name} — most {stage} founders I talk to spend 20+ hrs/
+month pulling revenue data manually. Built a system that fixes 
+that. Would love to connect.
+Follow-up Day 0:
+Thanks for connecting. Here's the system in 2 min: {loom_url}
+ 
+Real-time Stripe dashboard, AI analyst trained on your data, 
+weekly insights. Most clients see 5-10x ROI in month 1 from the 
+leakage scan alone. Open to a 15-min call?
+Follow-up Day 3:
+{first_name}, offering a free leakage scan on your Stripe this week. 
+30 min, finds $3K-10K/month in most SaaS businesses. No strings.
+ 
+Grab a time: {calcom_url}
+Day 8 breakup: (same as Variant A breakup)
+Variant C: Social proof angle
+Connect:
+Hi {first_name} — working with a few Series A SaaS founders on 
+real-time revenue dashboards + AI analysts. Would love to connect 
+and share what's working.
+Follow-up Day 0:
+Thanks {first_name}. Last 3 clients found $4.2K, $7.8K, and $12K/
+month in revenue leakage they'd never caught. Dashboard + AI 
+analyst + leakage scanner, all automated.
+ 
+2-min walkthrough: {loom_url}
+ 
+Want to see if it works for {company_name}?
+Follow-up Day 3:
+{first_name} — the walkthrough usually lands well with founders 
+who are spending too much time on financial ops. Happy to run the 
+free scan on your Stripe this week if you're open.
+ 
+Worth a quick call? {calcom_url}
+Variant D: Direct question angle
+Connect:
+Hi {first_name} — quick question: how do you currently track 
+MRR, NRR, and churn at {company_name}? Might have something that 
+helps. Would love to connect.
+Follow-up Day 0:
+Thanks {first_name}. Here's what I built for funded SaaS: 
+{loom_url}
+ 
+Real-time Stripe dashboard, AI analyst you can ask questions to, 
+weekly insights, leakage scanner. Replaces spending 20+ hrs/month 
+on financial ops. Open to a 15-min call?
+Follow-up Day 3: (same as Variant A follow-up Day 3)
+Variant E: Referral setup angle
+Connect:
+Hi {first_name} — saw you're building at {company_name}. I work 
+with a few funded SaaS founders on revenue ops automation. Would 
+love to connect and learn what you're working on.
+Follow-up Day 0:
+Thanks for connecting {first_name}. What I do specifically: build 
+revenue intelligence systems for SaaS (dashboard + AI analyst + 
+leakage scan). Usually finds $3K-10K/month in recoverable revenue.
+ 
+2-min walkthrough if curious: {loom_url}
+Follow-up Day 3: (same as Variant B follow-up Day 3)
+10.3 Template rotation algorithm
+Assignment is deterministic: `variant = VARIANTS[int(lead.id.hex, 16) % 5]`. This ensures:
+Same lead always gets the same variant (no cross-contamination)
+Even distribution across all 5 variants across your pipeline
+No randomness — reproducible behavior for debugging
+Stored in linkedin_queue.template_used so you can later analyze which variants produce highest accept/reply rates.
+11. Reply Classifier
+11.1 Gmail polling flow
+File: jobs/process_replies.py. Runs every 5 minutes via GitHub Actions cron.
+Flow:
+Authenticate to Gmail API using refresh token (no password stored)
+Query inbox for UNREAD messages with label 'INBOX' (ignore spam/promotions)
+For each unread message, extract: sender email, sender name, subject, body text, Gmail message ID
+Look up sender email in leads.ceo_email column. If no match, skip (not a prospect reply)
+If match found, extract the most recent reply (strip quoted previous thread)
+Call gpt-5.4-nano with classification prompt (see 11.2)
+Parse response: classification, confidence, proposed_action, proposed_reply
+Check auto-action threshold (see 11.3). If met, execute. If not, flag for your review.
+Mark Gmail message as read (remove UNREAD label)
+Insert row into replies table with all data
+Insert row into messages table with direction='inbound'
+Update leads.status based on classification (replied, booked, rejected, nurture)
+Stop any active campaign_steps for this lead (state='stopped')
+11.2 Classification prompt (complete)
+SYSTEM:
+You classify prospect replies to cold outreach emails. The outreach 
+is from Nikhil's agency offering Revenue Intelligence Systems to 
+funded SaaS startups at $1,500-3,000/month.
+ 
+For each reply, output JSON with keys:
+- classification: one of [interested, pricing_question, 
+  timing_objection, competitor_mention, not_interested, 
+  who_are_you, other]
+- confidence: 0-100, how sure you are
+- proposed_action: short description of what to do
+- proposed_reply: draft reply text (if action needed)
+ 
+Classifications:
+- interested: prospect wants to chat/learn more. Auto-send Cal.com.
+- pricing_question: asking about cost. Draft price justification.
+- timing_objection: 'not now', 'maybe Q3', 'too busy'. Move to nurture.
+- competitor_mention: 'we use ChartMogul/X'. Draft differentiator.
+- not_interested: explicit no, unsubscribe. Archive lead.
+- who_are_you: confused about sender. Draft honest intro.
+- other: ambiguous. Flag for manual review.
+ 
+Important:
+- High confidence (>= 80) for clear positive/negative signals only.
+- Questions and nuanced replies should score 40-70 confidence.
+- If unsure, bias toward 'other' with 50 confidence.
+ 
+USER:
+Reply text: '''{reply_text}'''
+ 
+Output JSON only. No prose.
+11.3 Auto-action thresholds (7 intents)
+
+Design philosophy: auto-action only on unambiguous cases. Everything else is better handled by you for 2 reasons: (1) nuanced replies need human judgment, (2) it's excellent sales training for you.
+11.4 Cal.com auto-booking integration
+When classification='interested' with confidence >= 80, the reply handler sends this exact response via Resend:
+Subject: Re: {original_subject}
+ 
+Body:
+Great, {first_name}. Grab any 15-min slot that works:
+ 
+{CALCOM_BOOKING_URL}
+ 
+Looking forward to chatting.
+ 
+Nikhil
+When the prospect books a slot, Cal.com fires a webhook to /webhooks/calcom endpoint. The webhook handler:
+Verifies Cal.com webhook signature using CALCOM_WEBHOOK_SECRET
+Matches the booking email to leads.ceo_email
+Updates leads.status = 'booked'
+Stores booking metadata (event time, Zoom link, etc) in leads.enrichment_data
+Schedules a pre-call briefing email to YOU for 2 hours before the call, summarizing all prospect data
+12. Reddit Signal Monitor
+12.1 Post scraper (subreddit monitor)
+Already documented in Section 6.6. Runs hourly, scans 7 subreddits, matches signal patterns, inserts into raw_leads AND reddit_signals.
+12.2 User watchlist tracker
+File: jobs/monitor_reddit_users.py. Runs hourly (staggered 30 min after post scraper).
+Purpose: watch known founders on your watchlist for new activity that signals buying intent. Separate from the broad subreddit scraper because (a) you want alerts on SPECIFIC people, not general posts, and (b) it helps with warm outreach timing.
+Flow:
+Query reddit_watchlist WHERE is_active=true
+For each username, PRAW fetches u/{username}/submitted (last 24h) and u/{username}/comments (last 24h)
+For each post/comment, run signal pattern matching (same patterns as post scraper)
+If signal detected, insert into reddit_signals with user reference
+Update reddit_watchlist.last_activity_at
+If a match is high-strength (>= 80), dashboard alert fires
+12.3 Signal types and strengths
+
+When a signal appears in /reddit page, you see: username, subreddit, post title, snippet, signal type, strength. One button: 'Reply on Reddit' opens the post URL in new tab. You reply publicly (NEVER via Reddit DM — Reddit culture bans automated DMs and the community treats DM outreach as spam).
+13. API Endpoints (Complete)
+All endpoints require Supabase JWT auth except /health and webhooks. Base URL: https://outreach-api.up.railway.app
+
+14. Frontend Dashboard
+14.1 All 8 pages
+Home (/)
+Today's priorities summary card
+Kill switch status (EMAIL_SENDING_ENABLED + LOOM_URL state, prominently displayed)
+Pending tasks: X LinkedIn drafts in queue, Y replies awaiting approval, Z Reddit signals
+Week-over-week pipeline metrics: new leads, emails sent, demos booked
+Leads (/leads)
+Sortable/filterable table with columns: company, CEO, email, ICP score, status, source, created date
+Filters: status (multi-select), source (multi-select), score range, has_cfo toggle
+Pagination: 50 per page
+Export to CSV button
+Lead Detail (/leads/:id)
+Header: company name, CEO, email, LinkedIn, status badge
+Tabs: Overview, Messages, Reddit Activity, Enrichment Data
+Overview: all lead fields, inline editable
+Messages: timeline of outbound + inbound
+Reddit Activity: linked reddit_signals
+Action buttons: archive, re-enrich, manually add to LinkedIn queue
+LinkedIn Queue (/queue)
+The most important page for your nightly workflow. Documented in detail in Section 14.2.
+Reply Inbox (/inbox)
+Card-based list of replies awaiting your approval
+Each card shows: lead, original message excerpt, inbound reply, classification + confidence, proposed reply
+Actions: Approve (sends proposed reply), Edit + Send, Dismiss
+Sorted by age (oldest first, since they have 2-hour SLA)
+Reddit (/reddit)
+Two tabs: Signals (unactioned signals sorted by strength), Watchlist (manage tracked users)
+Signal cards: username, subreddit, post title, snippet, signal type, strength badge
+One button per signal: 'Reply on Reddit' (opens post URL in new tab)
+Watchlist: table of tracked users, add/remove actions
+Campaigns (/campaigns)
+Campaign list (v1 has only one email campaign, schema supports multiple)
+Edit config form: LOOM_URL input, MIN_ICP_SCORE_TO_SEND slider, ramp schedule editor
+Kill switch toggle (EMAIL_SENDING_ENABLED) with confirmation modal
+Template editor (advanced): view/edit the LLM personalization prompts
+Metrics (/metrics)
+Weekly pipeline chart: leads discovered, enriched, sent, replied, booked
+Conversion funnel: sent → opened → replied → booked → signed
+Source performance: which source produces highest-converting leads
+Send volume chart: daily send counts with ramp visualization
+Import (/import)
+CSV paste textarea (Apollo manual workflow)
+Preview parsed rows before confirming
+Validation: missing required fields, duplicate detection
+Confirm button creates raw_leads rows with source='apollo_manual'
+14.2 Key UX: the nightly queue
+This is your 30-minute daily workflow. UX details matter here because you'll use this page more than any other.
+Card layout (vertical stack, one card at a time focus):
+Left side: lead summary (company, CEO, ICP score, last LinkedIn activity, Loom previously sent?)
+Right side: pre-drafted message in large editable textarea
+Above message: template variant used (e.g., 'Variant A - Funding Congrats')
+Action buttons (large, keyboard-shortcut-labeled):
+[C] Copy to clipboard
+[S] Mark Sent (after you paste to LinkedIn)
+[A] Mark Accepted (for connect stage, if they accept)
+[K] Skip (dismiss without sending)
+[J] Next card
+[R] Regenerate draft (if you don't like it)
+Flow: read card → edit if needed → [C] copy → paste in LinkedIn → send → [S] mark sent → [J] next. ~90 seconds per card.
+14.3 Keyboard shortcuts (full list)
+
+15. Day 0 Setup Checklist
+Execute TONIGHT before Day 1 starts. Total time: 80-90 minutes. DNS propagates overnight.
+15.1 13 accounts to create tonight
+
+APOLLO WARNING: Sign up Apollo with nikhil@yourdomain.com (your Workspace address), NOT your personal Gmail. Gmail signup = 100 email credits/month. Domain signup = 10,000 credits/month. 100x difference. This is why Google Workspace must be set up BEFORE Apollo.
+15.2 Exact signup order
+Order matters. Follow this sequence:
+Namecheap: buy domain
+Cloudflare: sign up, add domain, follow their 5-min setup
+Namecheap: change nameservers to Cloudflare's (propagation starts now)
+Cloudflare: Email Routing setup (forward agency@domain to personal Gmail)
+Google Workspace: purchase, verify domain (uses DNS records in Cloudflare)
+Resend: sign up, add domain, add DNS records to Cloudflare (SPF, DKIM, DMARC, Return-Path)
+OpenAI: create account, add $10 credit, create API key
+Supabase: create project 'outreach-agent'
+Railway: sign up, authorize GitHub access
+Google Cloud: create project 'outreach-agent', enable Gmail API + Custom Search API
+Reddit: create developer app at reddit.com/prefs/apps (script type)
+Apollo: sign up using nikhil@yourdomain.com (workspace email, NOT Gmail)
+Cal.com: create account, set up 15-min event type
+Sentry: create project, get DSN
+15.3 DNS configuration
+In Cloudflare DNS, add these records. They propagate in 15 min to 24 hours (usually <1 hour if using Cloudflare as registrar).
+Required records:
+Google Workspace MX: 3 records (priority 1, 5, 5, 10, 10) per Google's setup guide
+Google Workspace TXT: site verification code
+Resend SPF: TXT record `v=spf1 include:amazonses.com ~all`
+Resend DKIM: 3 CNAME records (Resend provides exact values)
+Resend Return-Path: MX record (Resend provides)
+DMARC: TXT record `v=DMARC1; p=none; rua=mailto:dmarc@yourdomain.com`
+Email Routing MX: 3 records at priority 10, 20, 20 (Cloudflare auto-creates)
+15.4 Secrets collection
+Create a local file `secrets.txt` on your desktop. DO NOT commit. This is your scratchpad:
+# --- Purchased tonight ---
+DOMAIN=______________.com
+ 
+# --- Supabase ---
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_KEY=
+ 
+# --- OpenAI ---
+OPENAI_API_KEY=
+ 
+# --- Resend ---
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=nikhil@<DOMAIN>
+ 
+# --- Google Cloud ---
+GMAIL_OAUTH_CLIENT_ID=
+GMAIL_OAUTH_CLIENT_SECRET=
+GMAIL_USER_EMAIL=<your.personal@gmail.com>
+GOOGLE_CSE_API_KEY=
+GOOGLE_CSE_ENGINE_ID=
+ 
+# --- Reddit ---
+REDDIT_CLIENT_ID=
+REDDIT_CLIENT_SECRET=
+REDDIT_USER_AGENT=OutreachAgent/1.0 by /u/<your-reddit-username>
+ 
+# --- Cal.com ---
+CALCOM_BOOKING_URL=https://cal.com/<you>/15min
+ 
+# --- Sentry ---
+SENTRY_DSN=
+ 
+# --- Apollo (for manual login) ---
+APOLLO_LOGIN_EMAIL=nikhil@<DOMAIN>
+APOLLO_LOGIN_PASSWORD=
+ 
+# --- Generated Day 1 ---
+GMAIL_REFRESH_TOKEN=<generated via local OAuth flow>
+DEFAULT_TENANT_ID=<generated after SQL INSERT>
+16. 4-Day Build Plan (Hour by Hour)
+This is the exact hour-by-hour sequence for building the Outreach Agent. Total: 32-40 hours of focused work. Aggressive but doable with AI-assisted coding.
+16.1 Day 1: Foundation + ingestion (10-12h)
+Morning session (4-5h) — Infrastructure
+Verify overnight DNS propagation: Resend domain verified, Google Workspace active, Email Routing working. 15 min.
+Supabase: paste 001_initial_schema.sql into SQL Editor. Run. 5 min.
+Supabase: paste 002_rls_policies.sql. Run. 5 min.
+Supabase: INSERT INTO tenants (name) VALUES ('Nikhil Agency') RETURNING id. Save UUID to DEFAULT_TENANT_ID. 2 min.
+Supabase Auth: sign up as user with magic link. Insert into users table with tenant_id. 5 min.
+GitHub: create empty repo 'outreach-agent'. Clone locally. 5 min.
+Scaffold monorepo structure from Section 3.1 (copy folder tree). 20 min.
+apps/api/main.py: FastAPI hello-world with /health endpoint + Sentry init. 30 min.
+apps/api/Dockerfile + railway.json. 15 min.
+Push to GitHub, connect Railway, deploy, verify /health returns 200. 30 min.
+apps/web: Vite + React + TS + Tailwind scaffold. 20 min.
+Connect Cloudflare Pages to GitHub, deploy hello-world, verify. 30 min.
+Set all env vars in Railway + Cloudflare Pages + GitHub Actions secrets. 30 min.
+Afternoon session (3-4h) — Scrapers
+packages/shared/supabase_client.py (singleton Supabase client). 15 min.
+packages/shared/llm_client.py (OpenAI wrapper). 20 min.
+jobs/ingest_hn.py. Test on current month's 'Who's Hiring' thread. 45 min.
+jobs/ingest_edgar.py. Test on last 24h of Form D filings. 1 hour.
+jobs/ingest_reddit_posts.py (PRAW). Test on r/SaaS. 45 min.
+jobs/ingest_yc.py + ingest_wellfound.py (Playwright). 45 min each — can do one and skip the other for Day 1 if time tight.
+jobs/ingest_twitter.py (Nitter). Flaky — if Nitter is down, skip for Day 1. 30 min.
+Evening session (3h) — Enrichment + scoring
+packages/shared/smtp_verify.py (DNS MX + SMTP VRFY). 30 min.
+packages/shared/linkedin_scraper.py (public pages only). 30 min.
+packages/shared/google_cse_client.py (Custom Search). 20 min.
+jobs/enrich_leads.py (all 8 pipeline steps). 1 hour.
+jobs/score_leads.py (pure function). 15 min.
+Set up GitHub Actions workflows: cron_ingest.yml, cron_reddit.yml, cron_enrich.yml. 30 min.
+Manually trigger all scrapers via `gh workflow run`. Verify 50+ raw_leads. 15 min.
+Manually trigger enrich. Verify leads table populated with scores. 15 min.
+DAY 1 DONE STATE: 50+ enriched leads in DB with ICP scores. All scrapers run on cron. Backend deployed to Railway. Frontend deployed but empty.
+16.2 Day 2: Dashboard + campaign + queue (10-12h)
+Morning session (4-5h) — Dashboard foundation
+apps/web: install shadcn/ui, configure. 20 min.
+lib/supabase.ts: Supabase JS client + auth wrapper. 20 min.
+Magic link auth flow + protected routes. 45 min.
+Layout + Sidebar components. 1 hour.
+Home.tsx: pending tasks summary + kill switch status. 45 min.
+Leads.tsx: filter + sortable table. 1 hour.
+LeadDetail.tsx: overview + messages tabs. 1 hour.
+Shell pages for Queue, Inbox, Reddit, Campaigns, Metrics, Import (empty for now). 30 min.
+Afternoon session (3-4h) — Campaign engine
+packages/shared/resend_client.py. 30 min.
+packages/shared/constants.py (email templates, prompts, ramp schedule). 30 min.
+jobs/send_emails.py with all 9 hard-stop checks. 1.5 hours.
+cron_campaign.yml (every 15 min during US hours). 15 min.
+Campaigns.tsx: config form + kill switch toggle. 45 min.
+Seed campaign row: INSERT 3-email sequence config. 15 min.
+TEST: temporarily flip kill switch ON, send to your own email, verify Resend delivery + inbox placement. 15 min.
+Flip kill switch OFF again. IMPORTANT. 2 min.
+Evening session (2-3h) — LinkedIn queue
+jobs/generate_linkedin_queue.py with all 5 template variants. 1.5 hours.
+cron_queue.yml (daily 17:00 UTC = 22:30 IST). 15 min.
+Queue.tsx: card layout, keyboard shortcuts, action buttons. 1 hour.
+Test: manually trigger queue generation, verify 10-15 cards appear. 15 min.
+DAY 2 DONE STATE: Dashboard live with all pages (some empty). Email engine built but kill switch ON. LinkedIn queue generates nightly drafts.
+16.3 Day 3: Replies + Reddit + Cal.com (8-10h)
+Morning session (3-4h) — Gmail + reply agent
+Local OAuth script to generate GMAIL_REFRESH_TOKEN. 30 min.
+packages/shared/gmail_client.py. 45 min.
+jobs/process_replies.py with 7-intent classifier + auto-actions. 1.5 hours.
+cron_replies.yml (every 5 min). 10 min.
+Inbox.tsx: pending reply cards with approve/dismiss. 45 min.
+Test: manually INSERT a fake inbound message, trigger process_replies, verify classification + auto-action. 30 min.
+Afternoon session (3h) — Reddit + Cal.com
+packages/shared/reddit_client.py (PRAW wrapper). 30 min.
+jobs/monitor_reddit_users.py. 45 min.
+Reddit.tsx: signals + watchlist tabs. 1 hour.
+Cal.com webhook setup (in Cal.com dashboard). 20 min.
+apps/api/routers/webhooks.py: /webhooks/calcom + /webhooks/resend endpoints. 45 min.
+Evening session (2-3h) — End-to-end test
+Add one real lead from your own company to database. 5 min.
+Manually add fake 'interested' reply to Gmail from that email. 5 min.
+Trigger process_replies. Watch classification happen. Verify Cal.com link sent. 15 min.
+Book fake meeting on Cal.com. Verify webhook fires. Verify lead status advances to 'booked'. 15 min.
+Add yourself to reddit_watchlist. Post in r/SaaS test post. Trigger monitor. Verify signal appears. 20 min.
+Fix any bugs discovered. ~1 hour buffer.
+DAY 3 DONE STATE: Full reply + Reddit + Cal.com flow working end-to-end.
+16.4 Day 4: Polish + smoke test (4-6h)
+Morning session (2-3h) — Polish
+jobs/weekly_digest.py (Sunday 23:00 IST email). 45 min.
+Metrics.tsx: weekly pipeline chart, funnel, source performance. 1 hour.
+Install Sentry in both apps/api + apps/web. Test error capture. 30 min.
+Import.tsx: Apollo CSV paste form. 30 min.
+API endpoint /leads/bulk-import. 30 min.
+Afternoon session (2-3h) — Smoke test
+Trigger all scrapers fresh. Verify 100+ new raw_leads. 30 min.
+Trigger enrichment on all. Verify 80%+ pass confidence threshold. 30 min.
+Verify scoring distribution: some hot, some warm, some cold. 15 min.
+Manually work through one LinkedIn card end-to-end. 10 min.
+Test kill switch: flip ON temporarily, send to self, verify inbox, flip OFF. 20 min.
+Write README.md with setup/deploy/troubleshooting. 45 min.
+DAY 4 DONE STATE: Production-ready Outreach Agent. Kill switch ON. Pipeline ingesting leads daily. Ready to build RIS Demo (Doc 3).
+17. Critical Implementation Notes
+17.1 Things that will break (and how to handle)
+Gmail OAuth: Use 'test users' mode in Google Cloud OAuth consent screen, not verified-app. Add your email as test user. Refresh token lasts until revoked (years).
+Resend DNS propagation: Up to 24 hours. Mitigated by Day 0 setup (DNS added night before). If not verified by Day 2 morning, troubleshoot or continue building other parts.
+Reddit rate limits: PRAW enforces 60 requests/minute free. Cache subreddit results for 15 min to avoid hitting limits with hourly cron.
+LinkedIn scraping failures: Will occasionally captcha or return empty. Treat as best-effort — log warning, continue pipeline with null values. Never let LinkedIn failure block the pipeline.
+GHA cron drift: GitHub Actions crons run within 5-15 min of scheduled time, not exactly. All jobs MUST be idempotent (use upsert not insert).
+Playwright on Railway: Do NOT run Playwright on Railway Free (0.5GB RAM). Run in GitHub Actions only — free 2GB runners.
+Nitter instance failures: Always have 3-5 fallback Nitter URLs. If all fail, log and skip.
+17.2 Security rules
+.env NEVER committed. In .gitignore from Day 0.
+Service role key only in GitHub Actions + Railway, NEVER frontend.
+Frontend uses anon key only. RLS policies enforce access.
+Never log API keys, tokens, or OAuth secrets. Sentry scrubbers on.
+Webhook endpoints MUST verify signatures (Resend HMAC, Cal.com HMAC).
+OpenAI key: set hard spend limit to $10/month in dashboard to prevent runaway.
+17.3 Cost controls
+OpenAI: hard spend limit $10/month set in platform dashboard
+Resend: weekly manual check to ensure you're under 3000/month
+Supabase: auto-alert at 80% of 500MB database size
+Railway: auto-alert if usage exceeds $1/mo credit
+GitHub Actions: monitor minute usage (2000 min free/mo)
+17.4 Anti-patterns to avoid
+Don't automate LinkedIn sending: Even 'test' automation gets accounts banned. Human-in-the-loop only.
+Don't send before Loom is ready: Kill switch exists for this reason. Cold prospects are single-use.
+Don't skip SMTP verification: Unverified emails = bounces = spam folder for all future sends.
+Don't store unhashed API keys in code: Always env vars. Always.
+Don't auto-action ambiguous replies: Low-confidence classification should flag for review, not execute.
+18. Deployment & Operations
+18.1 Deployment workflow
+Git-based. Every push to main triggers deploys.
+`git push origin main` → GitHub Actions runs tests → if pass → Railway auto-deploys backend → Cloudflare Pages auto-deploys frontend
+Rollback: git revert + push. Both Railway and Cloudflare Pages support instant rollback from dashboard if needed
+Feature branches: push to non-main → deploys to preview URL (Cloudflare Pages) + no Railway deploy (stays on main)
+18.2 Monitoring
+Sentry: errors across backend + frontend, real-time alerts to your email
+Railway dashboard: backend logs, deploy history, resource usage
+Cloudflare Pages: frontend deploy history, analytics
+Supabase: DB size, query performance, auth logs
+GitHub Actions: cron job history, failures, duration
+18.3 Daily operator checklist
+Your 5-minute morning check:
+Open /home dashboard page
+Verify kill switch state matches expectation
+Check pending replies count (should be low if auto-actions working)
+Glance at metrics: any unusual drop?
+Check Sentry for overnight errors
+Your nightly 30-minute session:
+Work through LinkedIn queue (~15 cards, ~25 min)
+Process any flagged replies (~3-5 min)
+Check Reddit signals if any (~2-5 min)
+18.4 Weekly operator checklist
+Sunday night: read weekly digest email
+Sunday night: check metrics trends for the week
+Monday morning: if any clients exist, review weekly insight drafts
+Wednesday: spot-check lead quality (sample 10 recent leads, are they actually in ICP?)
+Friday: review send statistics, confirm ramp healthy, no bounce spike
+18.5 Troubleshooting playbook
+Emails not sending
+Check: EMAIL_SENDING_ENABLED=true in Railway env
+Check: LOOM_DEMO_URL set in /campaigns page
+Check: daily_send_limits has today's row with sent_count < limit_count
+Check: campaign_steps has rows in state='pending' with next_action_due_at in past
+Check: Resend dashboard for delivery errors
+Check: /campaigns/kill-switch endpoint returns true
+No new leads appearing
+Check: GitHub Actions history for recent scraper runs
+Check: Scraper logs for HTTP errors or empty responses
+Check: raw_leads table has recent entries (ORDER BY scraped_at DESC LIMIT 10)
+Check: Source URLs still resolve (HN, EDGAR, etc)
+Enrichment stuck
+Check: raw_leads WHERE status='pending' count (should be dropping, not growing)
+Check: enrich_leads.py cron is running
+Check: OpenAI API key valid, credit remaining
+Check: Google CSE quota not exceeded (free tier: 100 queries/day)
+Replies not being classified
+Check: Gmail refresh token still valid (re-run local OAuth if needed)
+Check: process_replies.py cron running every 5 min
+Check: Sender email matches a lead (case-insensitive)
+Check: OpenAI API responses parsing correctly
+Agent | Job | Runs | Writes to
+1. Lead Scraper | Discover funded startups from 7 sources | On schedules | raw_leads table
+2. Enricher + Scorer | Enrich with CEO, email, CFO status. Assign ICP 0-100 | Every 15 min | leads table
+3. Campaign Engine | Send personalized 3-email sequences | Every 15 min (US hours) | messages table
+4. LinkedIn Queue | Draft nightly queue of 10-15 messages | Daily 22:30 IST | linkedin_queue table
+5. Reply Handler | Classify Gmail replies, auto-book demos | Every 5 min | replies table
+---TABLE END---
+Layer | Choice | Cost | Why
+Database + Auth | Supabase Free | Rs 0 | 500MB Postgres + RLS + magic-link auth. Free forever.
+Email sending | Resend Free | Rs 0 | 3K emails/mo, 100/day, custom domain, commercial OK.
+Email receiving | Cloudflare Email Routing → Gmail | Rs 0 | Forward agency@domain to personal Gmail for free.
+Reply reading | Gmail API | Rs 0 | Free tier quota far exceeds our needs.
+Backend hosting | Railway Free tier | Rs 0 | $1/mo credit indefinitely after 30-day trial ($5).
+Scheduled jobs | GitHub Actions | Rs 0 | 2000 min/mo free for public + private repos.
+Frontend hosting | Cloudflare Pages | Rs 0 | Commercial use OK, unlimited bandwidth.
+DNS | Cloudflare DNS | Rs 0 | Free forever.
+LLM | OpenAI (own key) | ~Rs 200-500 | gpt-5.4-mini (primary) + gpt-5.4-nano (secondary).
+Error tracking | Sentry Free | Rs 0 | 5K events/mo.
+Domain | Namecheap .com | Rs 75/mo | Rs 850/year amortized.
+Email hosting | Google Workspace Base | Rs 120/mo | For personal@yourdomain.com and agency@yourdomain.com.
+---TABLE END---
+Table | Purpose
+tenants | Top-level (single row in v1, multi-tenant-ready)
+users | Dashboard users (single row in v1)
+raw_leads | Ingestion staging from all 7 sources
+leads | Enriched + scored leads
+campaigns | Sequence templates + config (LOOM_URL, ramp, min_score)
+campaign_steps | Per-lead sequence state tracker
+messages | All sent + received messages (email + LinkedIn)
+daily_send_limits | Send rate controller (ramp schedule)
+linkedin_queue | Nightly LinkedIn drafts for manual send
+replies | Classified inbound replies with proposed actions
+reddit_watchlist | Tracked Reddit usernames
+reddit_signals | Buy-signals detected from posts
+---TABLE END---
+Variable group | Where to set
+Supabase keys | Railway env + GitHub Actions secrets + Cloudflare Pages env (anon only)
+OpenAI, Resend, Gmail, Reddit, Google CSE | Railway env + GitHub Actions secrets
+Kill switch vars (LOOM_DEMO_URL, EMAIL_SENDING_ENABLED) | Railway env only (single source of truth)
+SENTRY_DSN | Railway env + GitHub Actions secrets + Cloudflare Pages env
+VITE_* frontend vars | Cloudflare Pages env only
+---TABLE END---
+Pattern | Example | Priority
+first.last@domain | john.smith@acmesaas.com | 1 (highest)
+first@domain | john@acmesaas.com | 2
+firstlast@domain | johnsmith@acmesaas.com | 3
+flast@domain | jsmith@acmesaas.com | 4
+f.last@domain | j.smith@acmesaas.com | 5
+---TABLE END---
+Operation | Model | Tokens/lead | Cost/lead | Cost/month (500 leads)
+Industry classification | gpt-5.4-nano | ~800 | $0.0002 | $0.10
+CEO name extraction | N/A (regex) | 0 | $0 | $0
+Email personalization | gpt-5.4-mini | ~1,200 | $0.004 | $2.00
+Follow-up emails (2) | gpt-5.4-nano | ~1,800 | $0.0005 | $0.25
+Reply classification | gpt-5.4-nano | ~400 | $0.0001 | $0.05
+Weekly digest | gpt-5.4-mini | ~3,000 | $0.01 per digest | $0.05
+TOTAL per month |  |  |  | ~$2.50 ($0.20 per lead)
+---TABLE END---
+Signal | Weight | Why this weight
+Funding recency | 25 | Fresh capital is the single strongest buy signal. Raised <6 months ago = actively spending on ops.
+No CFO | 20 | Direct fit signal. If they have a CFO, they don't need you and CFO will block the deal.
+Employee count 10-150 | 20 | Outside this range, the fit breaks down. <10 = can't afford. >150 = has finance team.
+Industry match | 15 | SaaS/fintech/etc have recurring revenue your system is built for. Others don't fit.
+Funding amount | 10 | Proxy for seriousness of fundraise. <$500K = too small for retainer. >$50M = likely has CFO.
+CEO email verified | 10 | Without verified email, the outreach can't happen. Critical blocker but lower weight because it's binary.
+---TABLE END---
+Step | Day | Subject template | Model | Purpose
+1 - Initial | Day 0 | Quick question about {company}'s revenue stack | gpt-5.4-mini | Hook + Loom link + soft CTA
+2 - Value | Day 4 | Re: Quick question about {company}'s revenue stack | gpt-5.4-nano | Specific benchmark insight + harder CTA
+3 - Breakup | Day 10 | {first_name} — should I close this out? | gpt-5.4-nano | Final ask + low-commitment CTA
+---TABLE END---
+Days since kill-switch enabled | Daily cap
+Day 1-3 | 15 emails/day
+Day 4-5 | 25 emails/day
+Day 6-7 | 40 emails/day
+Day 8+ | 50 emails/day (steady state)
+---TABLE END---
+Stage | Cards/night | Source lead status
+New connection requests | 5-7 | icp_score >= 65, no prior LinkedIn activity
+Day-0 follow-ups | 3-5 | Marked 'accepted' yesterday in dashboard
+Day-3 follow-ups | 2-3 | Marked 'accepted' 3 days ago, no reply
+Day-8 breakup messages | 0-2 | Marked 'accepted' 8 days ago, no reply
+---TABLE END---
+Classification | Confidence threshold | Auto-action
+interested | >= 80 | Send Cal.com booking link immediately. Set lead status='booked' after prospect schedules.
+not_interested | >= 90 | Archive lead. Stop all future sends. Do NOT send closing reply (silence).
+timing_objection | >= 80 | Move to nurture (90-day touch). Send brief 'reach back in Q3' reply.
+pricing_question | any confidence | Draft price justification using canonical script (Doc 1 Section 3.4). Flag for your approval.
+competitor_mention | any confidence | Draft differentiator reply (Doc 1 Section 4.3). Flag for approval.
+who_are_you | any confidence | Draft honest intro with Loom link. Flag for approval.
+other | any confidence | Flag in /inbox with 2-hour SLA. You handle.
+Any classification below threshold | --- | Flag for manual review
+---TABLE END---
+Signal type | Pattern examples | Strength
+funding_announcement | 'just raised', 'series [a-d]', 'led by', 'closed round' | 90
+cfo_search | 'looking for cfo', 'fractional cfo', 'finance lead', 'hire cfo' | 95
+finance_ops_question | 'how do you handle', 'first finance hire', 'bookkeeper', 'mrr tracking' | 80
+revenue_concern | 'our mrr', 'churn is killing', 'failed payments', 'billing issues' | 70
+hiring_spike | 'we're hiring', 'expanding team', '[0-9]+ open roles' | 60
+---TABLE END---
+Method | Path | Purpose
+GET | /health | Health check (no auth)
+GET | /leads | List leads with filters (status, source, score)
+GET | /leads/{id} | Lead detail + full message history + reddit activity
+PATCH | /leads/{id} | Edit lead (override score, email, status)
+POST | /leads/{id}/archive | Manually archive a lead
+POST | /leads/bulk-import | Apollo CSV paste → raw_leads
+GET | /linkedin-queue | Tonight's queue
+POST | /linkedin-queue/{id}/mark-sent | Mark LinkedIn message sent
+POST | /linkedin-queue/{id}/mark-accepted | Mark connection accepted
+POST | /linkedin-queue/{id}/skip | Dismiss without sending
+GET | /replies/pending | Replies awaiting your approval
+POST | /replies/{id}/approve | Send proposed reply via Resend
+POST | /replies/{id}/dismiss | Dismiss without sending
+PATCH | /replies/{id} | Edit proposed reply before approving
+GET | /reddit/signals | List unactioned Reddit signals
+POST | /reddit/signals/{id}/action | Mark signal as actioned
+GET | /reddit/watchlist | List watched users
+POST | /reddit/watchlist | Add user to watchlist
+DELETE | /reddit/watchlist/{id} | Remove user
+GET | /campaigns | List campaigns + config
+PATCH | /campaigns/{id} | Edit config (Loom URL, ramp, min_score)
+POST | /campaigns/kill-switch | Toggle EMAIL_SENDING_ENABLED
+GET | /metrics/weekly | Pipeline metrics summary
+GET | /metrics/daily | Today's activity
+POST | /webhooks/resend | Resend delivery/bounce/open events (no auth, signed)
+POST | /webhooks/calcom | Cal.com booking events (no auth, signed)
+---TABLE END---
+Shortcut | Action | Where
+J / K | Next / Previous card | Queue, Inbox, Reddit
+C | Copy draft to clipboard | Queue, Inbox
+S | Mark sent | Queue
+A | Mark accepted | Queue (connect stage)
+Enter | Approve + send | Inbox
+E | Edit draft inline | Queue, Inbox
+R | Regenerate draft | Queue, Inbox
+/ | Focus search | Leads
+G then H | Go to Home | Anywhere
+G then L | Go to Leads | Anywhere
+G then Q | Go to Queue | Anywhere
+G then I | Go to Inbox | Anywhere
+? | Show shortcut help overlay | Anywhere
+---TABLE END---
+Service | Action | Time | Why critical
+Namecheap | Buy .com domain | 5 min | Blocks Resend + Email Routing
+Cloudflare | Sign up, add domain, switch nameservers at Namecheap | 10 min | DNS must propagate overnight
+Cloudflare Email Routing | Enable, forward agency@domain → your Gmail | 5 min | Inbound replies
+Google Workspace | Set up nikhil@yourdomain.com (14-day trial, then Rs 120/mo) | 15 min | Primary email for Apollo signup
+Supabase | Create project, note URL + anon + service keys | 5 min | Database
+Railway | Sign up, connect GitHub | 3 min | Backend host
+Resend | Sign up, add domain, get DNS records | 10 min | Add records to Cloudflare DNS
+OpenAI | Account + API key + add $10 credit | 5 min | LLM calls
+Google Cloud | New project, enable Gmail API + Custom Search | 15 min | Enrichment + reply reading
+Reddit developer app | reddit.com/prefs/apps (script type) | 5 min | PRAW API
+Apollo.io | Sign up USING nikhil@yourdomain.com (not Gmail!) | 5 min | 10K credits vs 100
+Cal.com | Account + event type '/nikhil/15min' | 10 min | Auto-booking
+Sentry | Sign up, create project, get DSN | 3 min | Error tracking
+---TABLE END---

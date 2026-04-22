@@ -1,0 +1,46 @@
+# ══════════════════════════════════════════
+# Outreach Agent - Python Dependencies
+# ══════════════════════════════════════════
+
+# ── Web Framework ──────────────────────
+fastapi==0.115.0
+uvicorn[standard]==0.32.0
+python-multipart==0.0.12
+
+# ── Pydantic ───────────────────────────
+pydantic==2.9.0
+pydantic-settings==2.5.0
+
+# ── Supabase ───────────────────────────
+supabase==2.9.0
+
+# ── OpenAI ─────────────────────────────
+openai==1.50.0
+
+# ── Email ──────────────────────────────
+resend==2.4.0
+
+# ── Gmail ──────────────────────────────
+google-api-python-client==2.150.0
+google-auth==2.35.0
+
+# ── Reddit ─────────────────────────────
+praw==7.7.1
+
+# ── SMTP Verification ─────────────────
+dnspython==2.6.1
+
+# ── Web Scraping ───────────────────────
+requests==2.32.3
+beautifulsoup4==4.12.3
+
+# ── Timezone ───────────────────────────
+pytz==2024.1
+
+# ── Monitoring ─────────────────────────
+sentry-sdk[fastapi]==2.14.0
+
+# ── Dev ────────────────────────────────
+python-dotenv==1.0.1
+pytest==8.3.3
+httpx==0.27.2
